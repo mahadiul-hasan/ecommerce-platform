@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/platform/contracts/events/order.status_changed.json",
+  "title": "Order Status Changed",
+  "description": "Domain event envelope. Consumers must be idempotent: dedupe on eventId.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "eventId",
+    "eventType",
+    "occurredAt",
+    "version",
+    "producer",
+    "payload"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "eventType": {
+      "const": "order.status_changed"
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "version": {
+      "const": 1
+    },
+    "producer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "orderId",
+        "storeId",
+        "customerUserId",
+        "previousStatus",
+        "newStatus"
+      ],
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "storeId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "customerUserId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "previousStatus": {
+          "enum": [
+            "pending",
+            "confirmed",
+            "packed",
+            "shipped",
+            "delivered",
+            "cancelled",
+            "returned"
+          ]
+        },
+        "newStatus": {
+          "enum": [
+            "pending",
+            "confirmed",
+            "packed",
+            "shipped",
+            "delivered",
+            "cancelled",
+            "returned"
+          ]
+        },
+        "actorUserId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

@@ -6,7 +6,7 @@ orders, and (in a later phase) its own AI chat agent.
 
 This repository contains **no business logic**. It holds only:
 
-- `docker-compose.yml` — local development stack (infrastructure + Phase 1 services)
+- `docker-compose.yml` — local development stack (infrastructure + Phase 1 and Phase 2 services)
 - `contracts/` — the only shared definitions: gRPC `.proto` files and event JSON Schemas
 - `libs/` — private, versioned TypeScript libraries (`@platform/*`) consumed as
   pinned dependencies, never as copied/shared source files
@@ -32,9 +32,11 @@ This repository contains **no business logic**. It holds only:
    `eventId`).
 5. **English only.** All code, comments, identifiers, and website copy are in
    English.
-6. **Payment is Cash on Delivery (COD) only** for now, implemented behind a
-   payment adapter interface so other gateways can be added later without
-   changing order logic.
+6. **Payment is adapter-based; Cash on Delivery (COD) is the first adapter.**
+   Enabled methods are managed by the super admin only
+   (`payment:manage_methods`); provider credentials are referenced by secret
+   name and never stored or returned in plaintext. Other gateways plug in as
+   new adapters without changing order logic.
 7. **Prices are never trusted from the frontend.** Prices, discounts, and
    totals are always read and computed server-side from the product/order
    services at checkout time. A client may send product IDs and quantities —
@@ -62,12 +64,12 @@ This repository contains **no business logic**. It holds only:
 | 5 | product-service | Node.js | PostgreSQL + MongoDB | 1 | Products, categories, brands, variants, attributes, server-side prices |
 | 6 | notification-service | Go | PostgreSQL + Redis | 1 | Email/in-app/push; instant critical queue, retry with backoff, dead-letter queue |
 | — | web-app | Next.js | — | 1 | Storefront, seller dashboard, admin panel (GraphQL only) |
-| 7 | inventory-service | Go | PostgreSQL + Redis | 2 | Stock ledger, reservations, low-stock alerts |
+| 7 | inventory-service | Node.js | PostgreSQL + Redis | 2 | Per-store stock per variant, reservations with expiry, movement audit, low-stock alerts |
 | 8 | search-service | Node.js | Elasticsearch | 2 | Full-text search, filters, sort, autocomplete |
-| 9 | cart-service | Node.js | Redis + PostgreSQL | 2 | Cart, guest-cart merge, multi-store grouping |
-| 10 | order-service | Node.js | PostgreSQL | 2 | Checkout, per-store order split, status machine, server-side totals |
-| 11 | payment-service | Go | PostgreSQL | 2 | COD adapter (only adapter for now), payment status, seller payout ledger |
-| 12 | shipping-service | Node.js | PostgreSQL | 2 | Delivery charge, courier booking, tracking |
+| 9 | cart-service | Node.js | Redis + PostgreSQL | 2 | Guest + customer cart (ids + quantities only, never prices), guest-cart merge on login, multi-store grouping, expiry |
+| 10 | order-service | Node.js | PostgreSQL | 2 | Checkout (idempotency key, no client amounts), per-store order split, status machine, server-side totals |
+| 11 | payment-service | Node.js | PostgreSQL | 2 | Adapter-based payments (COD first), super-admin method management, webhook/verify/refund, COD collection confirmation |
+| 12 | shipping-service | Node.js | PostgreSQL | 2 | Delivery zones + charges (per-store + platform default), charge quotes, shipments, delivery-person assignment and tracking |
 | 13 | promotion-service | Node.js | PostgreSQL + Redis | 3 | Coupons, flash sales, campaigns |
 | 14 | review-service | Node.js | MongoDB | 3 | Product reviews, store ratings, verified purchase |
 | 15 | ai-agent-service | Python | PostgreSQL + vector DB | 3 | Per-store AI chat agent on the store owner's own API key |
@@ -76,7 +78,10 @@ This repository contains **no business logic**. It holds only:
 | 18 | analytics-service | Python | PostgreSQL | 3 | Admin reports, seller performance, moderation queue |
 
 > The gateway and web app are clients/orchestrators; the remaining services
-> own their data. Phase 1 (this compose file) runs services 1–6 plus the web app.
+> own their data. The compose file runs the Phase 1 services (1–6 plus the
+> web app) and the Phase 2 services built so far: cart, inventory, order,
+> payment and shipping. Search and media (also Phase 2) are not in the
+> compose file yet.
 
 ## Repository layout (expected on disk)
 
@@ -97,7 +102,21 @@ ecommerce-platform/       <- parent folder (not a repo)
   ecommerce-notification-service/   <- separate repo
   ecommerce-api-gateway/            <- separate repo
   ecommerce-web-app/                <- separate repo
+  ecommerce-cart-service/           <- separate repo (Phase 2)
+  ecommerce-inventory-service/      <- separate repo (Phase 2)
+  ecommerce-order-service/          <- separate repo (Phase 2)
+  ecommerce-payment-service/        <- separate repo (Phase 2)
+  ecommerce-shipping-service/       <- separate repo (Phase 2)
 ```
+
+> **Sandbox layout note:** while Phase 2 is being built in the sandbox, the
+> service folders are named `cart-service`, `inventory-service`,
+> `order-service`, `payment-service` and `shipping-service` (no
+> `ecommerce-` prefix), and the Phase 2 build contexts in
+> `docker-compose.yml` point at those sandbox folders (`../cart-service`
+> etc.). On delivery the folders are renamed to `ecommerce-cart-service`
+> etc. (like the Phase 1 repositories above) and the build contexts are
+> updated to match.
 
 ### Submodule plan
 
@@ -133,7 +152,7 @@ cp .env.example .env        # local placeholders only; edit if ports clash
 # 1) Infrastructure only (Postgres, MongoDB, Redis, RabbitMQ, Redpanda, MinIO)
 docker compose up -d postgres mongodb redis rabbitmq redpanda minio
 
-# 2) Everything, including Phase 1 services
+# 2) Everything, including Phase 1 and Phase 2 services
 #    (requires the sibling service repos listed above, each with a Dockerfile)
 docker compose up -d --build
 
@@ -155,6 +174,11 @@ Or use the helper: `./scripts/dev.sh up|down|ps|logs [service]`.
 | store-service | 50053 (gRPC), 8083 (health) | |
 | product-service | 50054 (gRPC), 8084 (health) | |
 | notification-service | 50055 (gRPC), 8085 (health) | |
+| cart-service | 50056 (gRPC), 8086 (health) | Phase 2 |
+| inventory-service | 50057 (gRPC), 8087 (health) | Phase 2 |
+| order-service | 50058 (gRPC), 8088 (health) | Phase 2 |
+| payment-service | 50059 (gRPC), 8089 (health) | Phase 2 |
+| shipping-service | 50060 (gRPC), 8090 (health) | Phase 2 |
 | PostgreSQL | 5432 | One instance locally; one database per service |
 | MongoDB | 27017 | Product attributes, reviews, recommendations |
 | Redis | 6379 | Cache, cart, rate limiting, sessions |
@@ -172,7 +196,9 @@ locally for debugging only.
 
 Locally there is **one PostgreSQL instance** with a **separate database per
 service** (`auth_db`, `user_db`, `store_db`, `product_db`,
-`notification_db`, plus the later-phase databases), created by
+`notification_db` for Phase 1; `cart_db`, `inventory_db`, `order_db`,
+`payment_db`, `shipping_db` for Phase 2; plus the later-phase databases),
+created by
 `scripts/init-databases.sql`. That script runs only when the Postgres data
 volume is first created; to re-run it, remove the volume
 (`docker compose down -v`) — this deletes local data. In production each
@@ -180,12 +206,19 @@ service gets its own database credentials with access to its database only.
 
 ## Contracts
 
-- `contracts/*.proto` — gRPC service definitions, package `platform.v1`.
+- `contracts/*.proto` — gRPC service definitions, package `platform.v1`
+  (Phase 1: `common`, `auth`, `user`, `store`, `product`, `notification`;
+  Phase 2: `cart`, `inventory`, `order`, `payment`, `shipping`).
   Each service generates code for its own language from these files
   (`./scripts/generate-protos.sh` shows the expected tooling). Breaking
   changes require a new package version (`platform.v2`); the old version
   keeps running during migration.
-- `contracts/events/*.json` — JSON Schemas for domain events. Every event has
+- `contracts/events/*.json` — JSON Schemas for domain events (Phase 1:
+  `user.registered`, `product.created/updated`, `store.created`,
+  `notification.requested`; Phase 2: `order.placed`,
+  `order.status_changed`, `payment.initiated`, `payment.confirmed`,
+  `stock.reserved`, `stock.released`, `shipment.created`,
+  `shipment.status_changed`). Every event has
   `eventId`, `eventType`, `occurredAt`, `version`, `producer`, and `payload`.
   Consumers must be idempotent: dedupe on `eventId`.
 

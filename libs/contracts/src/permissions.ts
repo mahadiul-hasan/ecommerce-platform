@@ -29,28 +29,45 @@ export const PERMISSIONS = {
   CATEGORY_UPDATE: "category:update",
   CATEGORY_DELETE: "category:delete",
 
-  // Inventory
+  // Inventory (Phase 2). Store-scoped: actor must also belong to the store.
   INVENTORY_READ: "inventory:read",
   INVENTORY_UPDATE: "inventory:update",
+  INVENTORY_ADJUST: "inventory:adjust", // manual stock adjustment with reason
+  INVENTORY_RESERVE: "inventory:reserve", // reserve/release/confirm (checkout flow)
 
-  // Cart & checkout
+  // Cart & checkout (Phase 2). Clients send ids + quantities only, never prices.
   CART_READ: "cart:read",
   CART_UPDATE: "cart:update",
+  CART_WRITE: "cart:write", // add/update/remove/clear/merge cart items
   ORDER_CREATE: "order:create",
-  ORDER_READ: "order:read",
+  ORDER_READ: "order:read", // store-scoped seller view / admin
+  ORDER_READ_OWN: "order:read_own", // customer reading their own orders
   ORDER_UPDATE: "order:update", // status transitions (seller/admin)
+  ORDER_UPDATE_STATUS: "order:update_status",
   ORDER_CANCEL: "order:cancel",
 
-  // Payment — Cash on Delivery only for now, behind an adapter interface.
+  // Payment — adapter-based (COD first). Amounts are computed server-side
+  // from the order; clients never send an amount to initiate a payment.
   PAYMENT_READ: "payment:read",
+  PAYMENT_INITIATE: "payment:initiate",
   PAYMENT_COLLECT: "payment:collect", // mark COD collected
+  PAYMENT_CONFIRM_COLLECTION: "payment:confirm_collection", // COD cash collected
   PAYMENT_REFUND: "payment:refund",
+  // Super admin only: create/update/enable/disable payment methods.
+  // Provider keys are referenced by secret name, never returned in plaintext.
+  PAYMENT_MANAGE_METHODS: "payment:manage_methods",
   PAYOUT_READ: "payout:read",
   PAYOUT_MANAGE: "payout:manage",
 
-  // Shipping
+  // Shipping & delivery (Phase 2)
   SHIPPING_READ: "shipping:read",
   SHIPPING_UPDATE: "shipping:update",
+  SHIPPING_MANAGE_ZONES: "shipping:manage_zones", // delivery zones + charges
+  SHIPPING_ASSIGN: "shipping:assign", // assign a delivery person to a shipment
+  // Delivery person: own assigned deliveries only; customer phone is
+  // visible only while the delivery is active.
+  DELIVERY_READ_OWN: "delivery:read_own",
+  DELIVERY_UPDATE_STATUS: "delivery:update_status",
 
   // Promotions
   PROMOTION_CREATE: "promotion:create",

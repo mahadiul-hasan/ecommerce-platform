@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/platform/contracts/events/order.placed.json",
+  "title": "Order Placed",
+  "description": "Domain event envelope. Consumers must be idempotent: dedupe on eventId.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "eventId",
+    "eventType",
+    "occurredAt",
+    "version",
+    "producer",
+    "payload"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "eventType": {
+      "const": "order.placed"
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "version": {
+      "const": 1
+    },
+    "producer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "orderId",
+        "checkoutId",
+        "customerUserId",
+        "storeId",
+        "status",
+        "items",
+        "subtotalMinor",
+        "deliveryChargeMinor",
+        "grandTotalMinor",
+        "currency",
+        "paymentMethodCode"
+      ],
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "checkoutId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "customerUserId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "storeId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "const": "pending"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "productId",
+              "quantity",
+              "unitPriceMinor"
+            ],
+            "properties": {
+              "productId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "variantId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "quantity": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "unitPriceMinor": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "subtotalMinor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deliveryChargeMinor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "discountTotalMinor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "grandTotalMinor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 1
+        },
+        "paymentMethodCode": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

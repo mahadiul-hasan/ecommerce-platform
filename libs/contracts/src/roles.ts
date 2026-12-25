@@ -6,6 +6,7 @@ export const ROLES = {
   CUSTOMER: "customer",
   SELLER: "seller",
   STORE_STAFF: "store_staff",
+  DELIVERY_PERSON: "delivery_person",
   ADMIN: "admin",
   SUPER_ADMIN: "super_admin",
 } as const;
@@ -14,17 +15,34 @@ export type Role = (typeof ROLES)[keyof typeof ROLES];
 
 export const ALL_ROLES: readonly Role[] = Object.values(ROLES);
 
+/** Per-store roles. These are scoped to one store: holding a store role
+ *  grants its permissions only for that store (membership is checked via
+ *  the store service / @platform/auth-client). A user can hold different
+ *  store roles in different stores. */
+export const STORE_ROLES = {
+  STORE_OWNER: "store_owner",
+  STORE_MANAGER: "store_manager",
+  STORE_STAFF: "store_staff",
+  STORE_DELIVERY: "store_delivery",
+} as const;
+
+export type StoreRole = (typeof STORE_ROLES)[keyof typeof STORE_ROLES];
+
+export const ALL_STORE_ROLES: readonly StoreRole[] = Object.values(STORE_ROLES);
+
 const P = PERMISSIONS;
 
-/** Default permission bundle per role. Store-scoped permissions additionally
- *  require membership of the target store (see @platform/auth-client). */
+/** Default permission bundle per platform role. Store-scoped permissions
+ *  additionally require membership of the target store
+ *  (see @platform/auth-client). Note payment:manage_methods is super
+ *  admin only: it is deliberately absent from the admin bundle. */
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   [ROLES.CUSTOMER]: [
     P.USER_READ, P.USER_UPDATE,
     P.STORE_READ, P.PRODUCT_READ, P.CATEGORY_READ,
-    P.CART_READ, P.CART_UPDATE,
-    P.ORDER_CREATE, P.ORDER_READ, P.ORDER_CANCEL,
-    P.PAYMENT_READ, P.SHIPPING_READ,
+    P.CART_READ, P.CART_UPDATE, P.CART_WRITE,
+    P.ORDER_CREATE, P.ORDER_READ, P.ORDER_READ_OWN, P.ORDER_CANCEL,
+    P.PAYMENT_READ, P.PAYMENT_INITIATE, P.SHIPPING_READ,
     P.REVIEW_CREATE, P.REVIEW_READ,
     P.NOTIFICATION_READ, P.AI_AGENT_CHAT,
   ],
@@ -33,10 +51,10 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     P.STORE_CREATE, P.STORE_READ, P.STORE_UPDATE, P.STORE_MEMBER_MANAGE,
     P.PRODUCT_CREATE, P.PRODUCT_READ, P.PRODUCT_UPDATE, P.PRODUCT_DELETE,
     P.CATEGORY_READ,
-    P.INVENTORY_READ, P.INVENTORY_UPDATE,
-    P.ORDER_READ, P.ORDER_UPDATE, P.ORDER_CANCEL,
-    P.PAYMENT_READ, P.PAYOUT_READ,
-    P.SHIPPING_READ, P.SHIPPING_UPDATE,
+    P.INVENTORY_READ, P.INVENTORY_UPDATE, P.INVENTORY_ADJUST, P.INVENTORY_RESERVE,
+    P.ORDER_READ, P.ORDER_UPDATE, P.ORDER_UPDATE_STATUS, P.ORDER_CANCEL,
+    P.PAYMENT_READ, P.PAYMENT_CONFIRM_COLLECTION, P.PAYOUT_READ,
+    P.SHIPPING_READ, P.SHIPPING_UPDATE, P.SHIPPING_MANAGE_ZONES, P.SHIPPING_ASSIGN,
     P.PROMOTION_CREATE, P.PROMOTION_READ, P.PROMOTION_UPDATE, P.PROMOTION_DELETE,
     P.REVIEW_READ,
     P.NOTIFICATION_READ, P.MEDIA_UPLOAD, P.MEDIA_DELETE,
@@ -48,10 +66,19 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     P.STORE_READ,
     P.PRODUCT_CREATE, P.PRODUCT_READ, P.PRODUCT_UPDATE,
     P.CATEGORY_READ,
-    P.INVENTORY_READ, P.INVENTORY_UPDATE,
-    P.ORDER_READ, P.ORDER_UPDATE,
+    P.INVENTORY_READ, P.INVENTORY_UPDATE, P.INVENTORY_ADJUST,
+    P.ORDER_READ, P.ORDER_UPDATE, P.ORDER_UPDATE_STATUS,
     P.SHIPPING_READ, P.SHIPPING_UPDATE,
     P.REVIEW_READ, P.NOTIFICATION_READ, P.MEDIA_UPLOAD,
+  ],
+  // Platform delivery person: only their own assigned deliveries; the
+  // customer's phone is visible only while a delivery is active.
+  [ROLES.DELIVERY_PERSON]: [
+    P.USER_READ, P.USER_UPDATE,
+    P.DELIVERY_READ_OWN, P.DELIVERY_UPDATE_STATUS,
+    P.SHIPPING_READ,
+    P.PAYMENT_CONFIRM_COLLECTION, // confirm COD cash collected
+    P.NOTIFICATION_READ,
   ],
   [ROLES.ADMIN]: [
     P.USER_READ, P.USER_UPDATE, P.USER_MANAGE,
@@ -59,14 +86,65 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     P.PRODUCT_READ, P.PRODUCT_UPDATE, P.PRODUCT_DELETE,
     P.CATEGORY_CREATE, P.CATEGORY_READ, P.CATEGORY_UPDATE, P.CATEGORY_DELETE,
     P.INVENTORY_READ,
-    P.ORDER_READ, P.ORDER_UPDATE, P.ORDER_CANCEL,
-    P.PAYMENT_READ, P.PAYMENT_COLLECT, P.PAYMENT_REFUND,
+    P.ORDER_READ, P.ORDER_UPDATE, P.ORDER_UPDATE_STATUS, P.ORDER_CANCEL,
+    P.PAYMENT_READ, P.PAYMENT_COLLECT, P.PAYMENT_CONFIRM_COLLECTION, P.PAYMENT_REFUND,
     P.PAYOUT_READ, P.PAYOUT_MANAGE,
-    P.SHIPPING_READ, P.SHIPPING_UPDATE,
+    P.SHIPPING_READ, P.SHIPPING_UPDATE, P.SHIPPING_MANAGE_ZONES, P.SHIPPING_ASSIGN,
     P.PROMOTION_READ, P.PROMOTION_UPDATE, P.PROMOTION_DELETE,
     P.REVIEW_READ, P.REVIEW_MODERATE,
     P.NOTIFICATION_READ, P.NOTIFICATION_SEND,
     P.MEDIA_DELETE, P.ANALYTICS_READ, P.ADMIN_ACCESS,
   ],
+  // Super admin holds every permission, including payment:manage_methods.
   [ROLES.SUPER_ADMIN]: Object.values(P),
+};
+
+/** Default permission bundle per store role, applied within that store
+ *  only. The store owner (platform role: seller) can do everything in
+ *  their store; managers run day-to-day operations; staff handle catalog,
+ *  stock and order packing; store delivery handles only its own assigned
+ *  deliveries for that store. */
+export const STORE_ROLE_PERMISSIONS: Record<StoreRole, readonly Permission[]> = {
+  [STORE_ROLES.STORE_OWNER]: [
+    P.STORE_READ, P.STORE_UPDATE, P.STORE_MEMBER_MANAGE,
+    P.PRODUCT_CREATE, P.PRODUCT_READ, P.PRODUCT_UPDATE, P.PRODUCT_DELETE,
+    P.CATEGORY_READ,
+    P.INVENTORY_READ, P.INVENTORY_UPDATE, P.INVENTORY_ADJUST, P.INVENTORY_RESERVE,
+    P.ORDER_READ, P.ORDER_UPDATE, P.ORDER_UPDATE_STATUS, P.ORDER_CANCEL,
+    P.PAYMENT_READ, P.PAYMENT_CONFIRM_COLLECTION, P.PAYOUT_READ,
+    P.SHIPPING_READ, P.SHIPPING_UPDATE, P.SHIPPING_MANAGE_ZONES, P.SHIPPING_ASSIGN,
+    P.PROMOTION_CREATE, P.PROMOTION_READ, P.PROMOTION_UPDATE, P.PROMOTION_DELETE,
+    P.REVIEW_READ, P.MEDIA_UPLOAD, P.MEDIA_DELETE,
+    P.AI_AGENT_MANAGE, P.AI_AGENT_CHAT,
+    P.ANALYTICS_READ, P.NOTIFICATION_READ,
+  ],
+  [STORE_ROLES.STORE_MANAGER]: [
+    P.STORE_READ, P.STORE_UPDATE,
+    P.PRODUCT_CREATE, P.PRODUCT_READ, P.PRODUCT_UPDATE, P.PRODUCT_DELETE,
+    P.CATEGORY_READ,
+    P.INVENTORY_READ, P.INVENTORY_UPDATE, P.INVENTORY_ADJUST, P.INVENTORY_RESERVE,
+    P.ORDER_READ, P.ORDER_UPDATE, P.ORDER_UPDATE_STATUS, P.ORDER_CANCEL,
+    P.PAYMENT_READ, P.PAYMENT_CONFIRM_COLLECTION,
+    P.SHIPPING_READ, P.SHIPPING_UPDATE, P.SHIPPING_MANAGE_ZONES, P.SHIPPING_ASSIGN,
+    P.PROMOTION_CREATE, P.PROMOTION_READ, P.PROMOTION_UPDATE,
+    P.REVIEW_READ, P.MEDIA_UPLOAD, P.MEDIA_DELETE,
+    P.ANALYTICS_READ, P.NOTIFICATION_READ,
+  ],
+  [STORE_ROLES.STORE_STAFF]: [
+    P.STORE_READ,
+    P.PRODUCT_CREATE, P.PRODUCT_READ, P.PRODUCT_UPDATE,
+    P.CATEGORY_READ,
+    P.INVENTORY_READ, P.INVENTORY_UPDATE, P.INVENTORY_ADJUST,
+    P.ORDER_READ, P.ORDER_UPDATE, P.ORDER_UPDATE_STATUS,
+    P.SHIPPING_READ, P.SHIPPING_UPDATE,
+    P.REVIEW_READ, P.MEDIA_UPLOAD, P.NOTIFICATION_READ,
+  ],
+  [STORE_ROLES.STORE_DELIVERY]: [
+    P.STORE_READ,
+    P.DELIVERY_READ_OWN, P.DELIVERY_UPDATE_STATUS,
+    P.SHIPPING_READ,
+    P.ORDER_READ, // own assigned deliveries only (enforced in service)
+    P.PAYMENT_CONFIRM_COLLECTION, // confirm COD cash collected
+    P.NOTIFICATION_READ,
+  ],
 };

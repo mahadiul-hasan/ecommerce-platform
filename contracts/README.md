@@ -11,6 +11,14 @@ a service repository or consumed as a pinned `@platform/*` library version.
   event carries `eventId` (UUID), `eventType`, `occurredAt` (ISO 8601),
   `version`, `producer`, and `payload`.
 
+Phase 1 contracts: `common`, `auth`, `user`, `store`, `product`,
+`notification` protos; `user.registered`, `product.created`,
+`product.updated`, `store.created`, `notification.requested` events.
+Phase 2 contracts: `cart`, `inventory`, `order`, `payment`, `shipping`
+protos; `order.placed`, `order.status_changed`, `payment.initiated`,
+`payment.confirmed`, `stock.reserved`, `stock.released`,
+`shipment.created`, `shipment.status_changed` events.
+
 Rules:
 
 1. Additive changes only within a version (new optional fields, new RPCs).

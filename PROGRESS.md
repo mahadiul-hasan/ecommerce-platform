@@ -193,3 +193,160 @@ Honest limitations:
   by a live database.
 - gRPC is still interface/stub level (proto code generation is the next
   wiring step); gateway runs in stub mode; web-app uses placeholder data.
+
+---
+
+# Phase 2 Progress — Buying/Selling (25 December 2026)
+
+Built in the sandbox while Rasel sets up the Phase 1 GitHub repos and managed
+databases. Phase 2 stays in the sandbox until he asks for delivery (folders
+will be renamed `ecommerce-cart-service` etc. on delivery, like Phase 1;
+compose build contexts already use the `ecommerce-*` names). Search remains
+Postgres full-text — Elasticsearch stays deferred. Payment is COD only,
+behind a dynamic adapter registry.
+
+## What was built
+
+### Contracts + master (69 files, +13)
+- 5 new protos (`platform.v1`): `cart`, `inventory`, `order`, `payment`,
+  `shipping`. No price/total/amount field in any client request (checkout,
+  initiate-payment and cart verified by script) — items carry only
+  product/variant IDs + quantity; amounts are computed server-side.
+- 8 new event JSON Schemas: `order.placed`, `order.status_changed`,
+  `payment.initiated`, `payment.confirmed`, `stock.reserved`,
+  `stock.released`, `shipment.created`, `shipment.status_changed`
+  (13 event types total).
+- `libs/contracts`: 12 new permission constants (60 total), platform
+  `delivery_person` role, store role bundles (owner/manager/staff/delivery);
+  `payment:manage_methods` is super-admin only (explicitly not admin).
+- Compose: 5 new services (cart 8086/50056, inventory 8087/50057,
+  order 8088/50058, payment 8089/50059, shipping 8090/50060), 18 containers
+  total; init-databases adds cart/inventory/order/payment/shipping DBs.
+- Verified: all event JSON parses, compose YAML parses + scripted port/env/
+  healthcheck assertions, no duplicate proto type names across 11 protos,
+  `libs/contracts` typechecks. Protos not compiler-verified (no protoc here).
+
+### Cart service — Node/TS (20 files, tests pass)
+- Guest (token) + customer carts, one live cart per owner; items store only
+  productId/variantId/storeId/quantity (no price anywhere, test-asserted);
+  multi-store grouping; guest→login merge (quantities summed, capped at
+  max 99, capped lines reported); sliding TTL expiry + prune.
+- Storage: Postgres (`DATABASE_URL`) → Redis (`REDIS_URL`, native key TTL) →
+  in-memory fallback. Migrations with outbox. 19/19 unit tests pass.
+
+### Inventory service — Node/TS (19 files, tests pass)
+- Per-store stock per variant (onHand/reserved/available), reserve/release/
+  confirm with TTL + expiry sweep. No oversell: conditional
+  `UPDATE ... WHERE on_hand - reserved >= qty` in Postgres; synchronous
+  guard in memory (20-way parallel reserve test: exactly 10/20 succeed on
+  stock 10). Append-only movement ledger with reason/actor/before/after;
+  low-stock threshold + `stock.low` on downward crossing; store-scope checks.
+- 18/18 unit tests pass.
+
+### Order service — Node/TS (19 files, tests pass)
+- Checkout splits a multi-store cart into one order per store
+  (`checkoutGroupId`); totals server-side in minor units via PriceProvider /
+  DeliveryChargeProvider / CouponProvider interfaces (stubs standalone);
+  idempotency key (replay returns existing orders, no duplicates).
+- Status state machine pending→confirmed→packed→shipped→delivered,
+  cancelled from pending/confirmed, returned from delivered; guards,
+  audit history, `order.placed`/`order.status_changed` via outbox;
+  customer own-only, seller store-scoped. 10/10 unit tests pass.
+
+### Payment service — Node/TS (22 files, tests pass)
+- Adapter interface (initiate/verify/webhook/refund/status) + registry
+  (duplicate registration throws). COD fully implemented:
+  initiate → pending_collection → confirmCollection (delivery person or
+  order's store seller) → paid, double-collect rejected, cash-refund state.
+  No bKash/Nagad/Stripe — only a marked throwing skeleton for future adapters.
+- Method config in DB (enabled flag, adapter type, config JSON); secrets
+  only as encrypted/secret-ref values (plaintext rejected), output masked;
+  management super-admin only; COD seeded enabled. Amount always from the
+  order via OrderProvider, never the client; idempotent initiate.
+- 9/9 unit tests pass.
+
+### Shipping service — Node/TS (18 files, tests pass)
+- Delivery zones + charges: platform default + per-store override,
+  free-delivery threshold, area matching. Shipment lifecycle
+  created→picked_up→in_transit→out_for_delivery→delivered (+failed retry,
+  returned), guards, audit history, outbox events.
+- Delivery-person assignment; rider sees only own shipments; customer
+  phone full only while `out_for_delivery`, masked otherwise (tested).
+- 13/13 unit tests pass.
+
+### API Gateway — Phase 2 GraphQL (18 files)
+- Queries: myCart, myOrders, order, storeOrders, paymentMethods,
+  myShipments, shipment, myDeliveries. Mutations: addToCart, updateCartItem,
+  removeCartItem, mergeGuestCart, checkout, updateOrderStatus, cancelOrder,
+  initiatePayment, confirmCodCollection, updateShipmentStatus.
+- `CheckoutInput` = addressId + paymentMethodCode + idempotencyKey +
+  optional items (IDs/quantities) — no price/total/amount input anywhere;
+  field-level permission map covers every field (permission names aligned
+  with `libs/contracts`); payment-method management deliberately not in
+  GraphQL (super-admin service path only). Limits unchanged
+  (depth 7 / complexity / pagination 50).
+- 4/4 permission-map tests pass; live stub checks: anon FORBIDDEN,
+  server-priced cart/checkout, idempotent replay, pagination rejection,
+  rider phone masking, COD collection.
+
+### Web app — cart/checkout/orders pages (41 files, +18)
+- Routes `/cart` (store-grouped, steppers, remove confirmation, guest-merge
+  banner), `/checkout` (address cards, COD selected, card/mobile-banking
+  "coming soon", per-store summary, idempotency key per attempt),
+  `/checkout/address/new` (own-page form, BD mobile + postal validation,
+  default sliding switch), `/orders` (10/page pagination, status badges),
+  `/orders/[id]` (totals, COD status, timeline, cancel with confirmation).
+- Rasel's UI rules applied: skeletons, spinner+disabled buttons,
+  cursor-pointer, 10-per-page, confirmations, sliding switch (no
+  checkboxes), forms on own pages, mobile bottom nav wired.
+- Typecheck + build pass; all routes 200 via `next start` (unknown order
+  404). Placeholder data, clearly marked.
+
+## Phase 2 standalone test results — 25 December 2026 (no Docker)
+
+| Service | Typecheck/build | Unit tests | Boot + health |
+|---|---|---|---|
+| cart-service | PASS | 19/19 | `/health` `/healthz` `/readyz` 200 (memory) |
+| inventory-service | PASS | 18/18 | 200 on 8087 (memory) |
+| order-service | PASS | 10/10 | 200 on 8088 (memory) |
+| payment-service | PASS | 9/9 | 200 on 8089 (memory) |
+| shipping-service | PASS | 13/13 | 200 on 8090 (memory) |
+| api-gateway | PASS | 4/4 | stub live GraphQL checks pass |
+| web-app | PASS (build) | — | all Phase 2 routes 200 |
+
+Total codebase: 311 files (excluding node_modules/dist/.next).
+
+## Phase 2 honest limitations
+
+- Same as Phase 1: no Docker here or on Rasel's PC (4GB RAM), so the full
+  compose stack, real Postgres migrations/repositories, Redis and RabbitMQ
+  wiring are untested end to end. Postgres/Redis code paths are typechecked
+  and follow Phase 1 patterns; first run against Neon/Upstash/CloudAMQP may
+  surface small wiring issues.
+- gRPC remains interface/stub level (ports in config, no generated code, no
+  listening gRPC servers); gateway Phase 2 resolvers run on stateful stubs
+  (single-store stub data; checkout stub does not reserve inventory or
+  create shipments — that orchestration lands with gRPC/event wiring).
+- Order PriceProvider/DeliveryChargeProvider and payment OrderProvider are
+  in-memory stubs; coupon hook is a no-op; delivery charge in order-service
+  is a flat stub (real zone logic lives in shipping-service).
+- Payment config-secret encryption itself is a future KMS step — the service
+  stores ciphertext/references, rejects plaintext and masks output.
+- Cart merge is two store operations, not one cross-cart transaction;
+  cart outbox events persist only in Postgres mode.
+- Web-app Phase 2 pages use placeholder data with simulated mutations;
+  nothing persists until GraphQL wiring.
+
+## Updated next steps
+
+1. Rasel: finish Phase 1 repos push + managed DB setup; test Phase 1
+   services natively (see TESTING.md on his PC). Then deliver Phase 2
+   (5 new repos: ecommerce-cart/inventory/order/payment/shipping-service)
+   when he asks.
+2. gRPC wiring across all 12 services (proto codegen, real servers/clients,
+   replace `example.com` go_package placeholder).
+3. Event wiring: outbox relay + RabbitMQ consumers (order→inventory reserve,
+   order→shipment, payment→order status, notifications).
+4. Web app GraphQL wiring + auth pages; seller dashboard order/shipment pages.
+5. Phase 3 per plan (reviews, coupons/promotions, search improvements,
+   per-store AI agent, etc.).

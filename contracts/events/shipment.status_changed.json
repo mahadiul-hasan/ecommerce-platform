@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/platform/contracts/events/shipment.status_changed.json",
+  "title": "Shipment Status Changed",
+  "description": "Domain event envelope. Consumers must be idempotent: dedupe on eventId.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "eventId",
+    "eventType",
+    "occurredAt",
+    "version",
+    "producer",
+    "payload"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "eventType": {
+      "const": "shipment.status_changed"
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "version": {
+      "const": 1
+    },
+    "producer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shipmentId",
+        "orderId",
+        "storeId",
+        "previousStatus",
+        "newStatus"
+      ],
+      "properties": {
+        "shipmentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "orderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "storeId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "previousStatus": {
+          "enum": [
+            "pending",
+            "assigned",
+            "picked_up",
+            "in_transit",
+            "out_for_delivery",
+            "delivered",
+            "failed_attempt",
+            "returned",
+            "cancelled"
+          ]
+        },
+        "newStatus": {
+          "enum": [
+            "pending",
+            "assigned",
+            "picked_up",
+            "in_transit",
+            "out_for_delivery",
+            "delivered",
+            "failed_attempt",
+            "returned",
+            "cancelled"
+          ]
+        },
+        "deliveryPersonUserId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "actorUserId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

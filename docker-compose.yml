@@ -1,7 +1,8 @@
 # =============================================================================
-# Local development stack — multi-vendor e-commerce platform (Phase 1).
+# Local development stack — multi-vendor e-commerce platform (Phase 1 + 2).
 #
-# Infrastructure + Phase 1 services. Each service is built from its own
+# Infrastructure + Phase 1 and Phase 2 services. Each service is built
+# from its own
 # sibling repository (../<service>) with its own Dockerfile; this master
 # repo contains no business code.
 #
@@ -27,7 +28,7 @@ x-common-env: &common-env
   MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-platform}
   MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-local_dev_only_change_me}
 
-# Every Phase 1 service exposes GET /health on its HEALTH_PORT and its image
+# Every service exposes GET /health on its HEALTH_PORT and its image
 # must contain wget (or adjust the healthcheck in that service's repo).
 x-service: &service-defaults
   restart: unless-stopped
@@ -326,6 +327,186 @@ services:
       retries: 12
       start_period: 15s
 
+  # ---------------------------------------------------------------------------
+  # Phase 2 services (cart, inventory, order, payment, shipping)
+  # Sandbox folder names are ../<service>; delivered repository folders
+  # are named ecommerce-<service> (adjust build contexts on delivery).
+  # ---------------------------------------------------------------------------
+  cart-service:
+    <<: *service-defaults
+    build:
+      context: ../ecommerce-cart-service
+      dockerfile: Dockerfile
+    container_name: platform-cart-service
+    environment:
+      <<: *common-env
+      SERVICE_NAME: cart-service
+      GRPC_PORT: "50056"
+      HEALTH_PORT: "8086"
+      DATABASE_URL: postgres://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-local_dev_only_change_me}@postgres:5432/cart_db
+      # Guest carts live in Redis and expire after this many days.
+      CART_GUEST_TTL_DAYS: ${CART_GUEST_TTL_DAYS:-30}
+      PRODUCT_SERVICE_ADDR: product-service:50054
+    ports:
+      - "50056:50056"
+      - "8086:8086"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      product-service:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8086/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  inventory-service:
+    <<: *service-defaults
+    build:
+      context: ../ecommerce-inventory-service
+      dockerfile: Dockerfile
+    container_name: platform-inventory-service
+    environment:
+      <<: *common-env
+      SERVICE_NAME: inventory-service
+      GRPC_PORT: "50057"
+      HEALTH_PORT: "8087"
+      DATABASE_URL: postgres://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-local_dev_only_change_me}@postgres:5432/inventory_db
+      # Stock reservations expire (and release) after this many seconds.
+      INVENTORY_RESERVATION_TTL_SECONDS: ${INVENTORY_RESERVATION_TTL_SECONDS:-900}
+      INVENTORY_LOW_STOCK_THRESHOLD: ${INVENTORY_LOW_STOCK_THRESHOLD:-5}
+    ports:
+      - "50057:50057"
+      - "8087:8087"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8087/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  order-service:
+    <<: *service-defaults
+    build:
+      context: ../ecommerce-order-service
+      dockerfile: Dockerfile
+    container_name: platform-order-service
+    environment:
+      <<: *common-env
+      SERVICE_NAME: order-service
+      GRPC_PORT: "50058"
+      HEALTH_PORT: "8088"
+      DATABASE_URL: postgres://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-local_dev_only_change_me}@postgres:5432/order_db
+      # Prices/stock/charges are read server-side from these services;
+      # a client never supplies amounts at checkout.
+      CART_SERVICE_ADDR: cart-service:50056
+      INVENTORY_SERVICE_ADDR: inventory-service:50057
+      PRODUCT_SERVICE_ADDR: product-service:50054
+      USER_SERVICE_ADDR: user-service:50052
+      SHIPPING_SERVICE_ADDR: shipping-service:50060
+      PAYMENT_SERVICE_ADDR: payment-service:50059
+    ports:
+      - "50058:50058"
+      - "8088:8088"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      cart-service:
+        condition: service_started
+      inventory-service:
+        condition: service_started
+      product-service:
+        condition: service_started
+      user-service:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8088/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  payment-service:
+    <<: *service-defaults
+    build:
+      context: ../ecommerce-payment-service
+      dockerfile: Dockerfile
+    container_name: platform-payment-service
+    environment:
+      <<: *common-env
+      SERVICE_NAME: payment-service
+      GRPC_PORT: "50059"
+      HEALTH_PORT: "8089"
+      DATABASE_URL: postgres://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-local_dev_only_change_me}@postgres:5432/payment_db
+      # Adapter-based payments; COD is the first adapter. Enabled
+      # methods are managed by the super admin; provider keys are
+      # referenced by secret name (env/secret manager), never stored
+      # or returned in plaintext.
+      ORDER_SERVICE_ADDR: order-service:50058
+    ports:
+      - "50059:50059"
+      - "8089:8089"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8089/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  shipping-service:
+    <<: *service-defaults
+    build:
+      context: ../ecommerce-shipping-service
+      dockerfile: Dockerfile
+    container_name: platform-shipping-service
+    environment:
+      <<: *common-env
+      SERVICE_NAME: shipping-service
+      GRPC_PORT: "50060"
+      HEALTH_PORT: "8090"
+      DATABASE_URL: postgres://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-local_dev_only_change_me}@postgres:5432/shipping_db
+      ORDER_SERVICE_ADDR: order-service:50058
+    ports:
+      - "50060:50060"
+      - "8090:8090"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8090/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
   api-gateway:
     <<: *service-defaults
     build:
@@ -349,6 +530,11 @@ services:
       STORE_SERVICE_ADDR: store-service:50053
       PRODUCT_SERVICE_ADDR: product-service:50054
       NOTIFICATION_SERVICE_ADDR: notification-service:50055
+      CART_SERVICE_ADDR: cart-service:50056
+      INVENTORY_SERVICE_ADDR: inventory-service:50057
+      ORDER_SERVICE_ADDR: order-service:50058
+      PAYMENT_SERVICE_ADDR: payment-service:50059
+      SHIPPING_SERVICE_ADDR: shipping-service:50060
     ports:
       - "4000:4000"
     depends_on:
@@ -363,6 +549,16 @@ services:
       product-service:
         condition: service_started
       notification-service:
+        condition: service_started
+      cart-service:
+        condition: service_started
+      inventory-service:
+        condition: service_started
+      order-service:
+        condition: service_started
+      payment-service:
+        condition: service_started
+      shipping-service:
         condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:4000/health || exit 1"]
