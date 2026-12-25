@@ -5,7 +5,7 @@ syntax = "proto3";
 
 package platform.v1;
 
-option go_package = "example.com/platform/contracts/gen/go/platformv1;platformv1";
+option go_package = "github.com/mahadiul-hasan/ecommerce-platform/contracts/gen/go/platformv1;platformv1";
 
 // User roles. Fine-grained authorization uses permission names in the form
 // "resource:action" (see libs/contracts), carried in the JWT claims.

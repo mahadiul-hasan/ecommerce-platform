@@ -7,7 +7,7 @@ package platform.v1;
 
 import "common.proto";
 
-option go_package = "example.com/platform/contracts/gen/go/platformv1;platformv1";
+option go_package = "github.com/mahadiul-hasan/ecommerce-platform/contracts/gen/go/platformv1;platformv1";
 
 // Per-store stock per product variant, with time-boxed reservations.
 //

@@ -7,7 +7,7 @@ package platform.v1;
 
 import "common.proto";
 
-option go_package = "example.com/platform/contracts/gen/go/platformv1;platformv1";
+option go_package = "github.com/mahadiul-hasan/ecommerce-platform/contracts/gen/go/platformv1;platformv1";
 
 // Email + in-app + push notifications. Critical messages (verification,
 // password reset, OTP) go to a high-priority queue with a <5s delivery

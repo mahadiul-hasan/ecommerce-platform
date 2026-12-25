@@ -7,7 +7,7 @@ package platform.v1;
 
 import "common.proto";
 
-option go_package = "example.com/platform/contracts/gen/go/platformv1;platformv1";
+option go_package = "github.com/mahadiul-hasan/ecommerce-platform/contracts/gen/go/platformv1;platformv1";
 
 // Product catalog. Prices live here and are read server-side at checkout;
 // clients send product IDs and quantities, never amounts. Flexible

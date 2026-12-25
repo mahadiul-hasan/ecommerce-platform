@@ -7,7 +7,7 @@ package platform.v1;
 
 import "common.proto";
 
-option go_package = "example.com/platform/contracts/gen/go/platformv1;platformv1";
+option go_package = "github.com/mahadiul-hasan/ecommerce-platform/contracts/gen/go/platformv1;platformv1";
 
 // Authentication and token lifecycle. Login failures are subject to gradual
 // lockout: after LOGIN_MAX_FAILED_ATTEMPTS failures the account locks, and

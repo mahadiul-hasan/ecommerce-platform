@@ -417,6 +417,7 @@ services:
       PRODUCT_SERVICE_ADDR: product-service:50054
       USER_SERVICE_ADDR: user-service:50052
       SHIPPING_SERVICE_ADDR: shipping-service:50060
+      STORE_SERVICE_ADDR: store-service:50053
       PAYMENT_SERVICE_ADDR: payment-service:50059
     ports:
       - "50058:50058"

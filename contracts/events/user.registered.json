@@ -62,8 +62,13 @@
             "admin",
             "super_admin"
           ]
+        },
+        "verificationToken": {
+          "type": "string",
+          "minLength": 1
         }
-      }
+      },
+      "description": "verificationToken is present when email verification is required; consumers must treat it as a secret and never log it."
     }
   }
 }

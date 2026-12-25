@@ -350,3 +350,95 @@ Total codebase: 311 files (excluding node_modules/dist/.next).
 4. Web app GraphQL wiring + auth pages; seller dashboard order/shipment pages.
 5. Phase 3 per plan (reviews, coupons/promotions, search improvements,
    per-store AI agent, etc.).
+
+---
+
+# Wiring Phase — Services Talk to Each Other (25 December 2026)
+
+Rasel chose wiring before Phase 3. Sandbox only; nothing delivered or pushed.
+466 files total (excluding node_modules/dist/.next/lockfiles), up from 311.
+
+## gRPC — real everywhere
+- Node services (user/store/product/cart/inventory/order/payment/shipping):
+  real gRPC servers for every rpc in their protos, dynamic proto loading
+  (`@grpc/grpc-js` + `@grpc/proto-loader`, no protoc needed), protos vendored
+  into each service `contracts/` (master = source of truth). Caller identity
+  via metadata (`x-user-id`, `x-permissions`, `x-store-ids`, `x-roles`),
+  RBAC/ownership/store-scope enforced in handlers, mapped gRPC errors.
+- Go services (auth/notification): toolchain fetched into the sandbox
+  (Go 1.23.4, protoc 29.3, pinned protoc-gen-go v1.36.2 /
+  protoc-gen-go-grpc v1.5.1 — @latest needs newer Go). Generated code
+  committed in `internal/gen/platformv1/`; Rasel needs only Go installed to
+  build/run, no protoc. All 9 auth RPCs + 6 notification RPCs real.
+  Modules renamed to `github.com/mahadiul-hasan/ecommerce-{auth,notification}-service`.
+- Peer opt-in rule: a peer is called over gRPC only when its
+  `*_SERVICE_ADDR` env var is explicitly set; otherwise standalone
+  in-memory/stub providers (logged at boot). Compose sets all addresses.
+  This lets Rasel wire services one by one on his 4GB PC.
+- Order providers are gRPC-backed: product GetPrices (server-side price),
+  inventory ReserveStock saga with compensation release on failure,
+  shipping QuoteDeliveryCharge, user address snapshot, store validation,
+  cart GetCart. Coupon stays no-op (Phase 3). Payment amount only from
+  order GetOrder. Shipment created on order confirmation.
+
+## Events — outbox relay + consumers (broker not yet live-tested)
+- Publisher per service: RabbitMQ topic exchange `platform.events`, routing
+  key = event type, envelope `{eventId,eventType,occurredAt,version,
+  producer,payload}`, persistent + publisher confirms; outbox relay polls
+  `OUTBOX_POLL_MS` (default 2000) in Postgres mode, direct publish in
+  in-memory mode; no `RABBITMQ_URL` = no-op logger, service still boots.
+- Consumers (only when `RABBITMQ_URL` set, idempotent, poison-drop):
+  notification (user.registered/password-reset critical lane, order.placed,
+  payment.confirmed, order.status_changed), inventory (order cancelled ->
+  release reservations), order (payment.confirmed -> paid), shipping
+  (order shipped -> ensure shipment). Auth has no outbox (direct publish).
+- Contract fixes in master: `go_package` placeholder replaced; event
+  schemas added for `user.password_reset_requested`, `stock.low`,
+  `stock.confirmed`, `cart.merged`, `payment.refunded` (18 total);
+  `user.registered` gained optional `verificationToken`.
+
+## Gateway + web — real data
+- Gateway resolvers call real gRPC clients per service (stub fallback per
+  unset env), identity metadata forwarded, 5s deadlines, safe error
+  mapping (peer down = UNAVAILABLE). Added `logout`, `checkoutMultiStore`
+  (every per-store order), real refresh user, Store.members,
+  Product.variants/brand. Store-scope via CheckStoreAccess (per-request
+  cache, fail-closed) when store-service is wired.
+- Web app: fetch GraphQL client (`NEXT_PUBLIC_GRAPHQL_URL`), real data on
+  home/products/product/cart/checkout/orders/account/dashboard, login/
+  register pages, guest cart + merge on login, logout revokes refresh
+  token server-side, placeholder data deleted, graceful unavailable state
+  when gateway is down. Rasel's UI rules applied throughout.
+
+## Verification (25 December 2026, no Docker/Postgres/RabbitMQ)
+- Unit tests: user 12, store 11, product 12, cart 26, inventory 29,
+  order 16, payment 15, shipping 18, gateway 11 (Node total 150);
+  auth 16 pass + 1 skip, notification 13 pass + 1 skip (Go).
+  Typecheck/build pass everywhere; web build pass (14 routes).
+- Integration: `node master/scripts/wiring-integration-test.mjs` boots the
+  8 Node services + gateway in-memory, seeds store/category/product/stock/
+  delivery zone/address over real gRPC, then GraphQL checkout:
+  subtotal 300000 + delivery 6000 = total 306000 minor, stock reserved
+  (available 8/10), idempotent replay same order, COD initiated for the
+  order total — 12/12 checks pass.
+- Auth through gateway against real Go auth-service: register, login,
+  logout all pass. Notification health + gRPC smoke pass.
+
+## Honest remaining limits
+- No live Postgres or RabbitMQ verification yet (none in sandbox): SQL,
+  migrations (new additive `002_*` per service — run before DB mode),
+  publisher/consumer broker paths are typechecked + fake-tested only.
+  First run against Neon/CloudAMQP may surface small issues.
+- gRPC plaintext (internal-network assumption); no mTLS/service auth —
+  identity metadata is trusted from gateway/peers.
+- Notification Postgres store still not implemented (in-memory only);
+  auth lockout counters in-memory (Redis pending); refresh token in
+  web localStorage (HttpOnly cookie TODO).
+- Contract gaps documented in service READMEs: no commission RPC
+  (setCommissionRate UNAVAILABLE), no customer shipment list
+  (myShipments UNAVAILABLE), no productBySlug GraphQL query, cart AddItem
+  needs gateway-resolved `x-store-id` metadata, order/payment event
+  payloads carry no email (notification email only for auth events).
+- Next: Rasel installs Go, runs new `002_*` migrations, adds peer
+  `*_SERVICE_ADDR` + `RABBITMQ_URL` env vars as he wires services, then
+  Phase 3 (review, promotion/coupon, push, recommendation, mobile).

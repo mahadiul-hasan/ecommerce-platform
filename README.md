@@ -248,3 +248,38 @@ libraries serve the Node.js services, gateway, and web app tooling.
 - Parameterized SQL only; validate all input at service boundaries.
 - Store owners' third-party API keys (later AI phase) are encrypted at rest
   and never sent to the frontend.
+
+## Wiring status (25 December 2026)
+
+All 12 services now talk to each other for real:
+
+- **gRPC**: every service runs a real gRPC server (Node: `@grpc/grpc-js` +
+  `@grpc/proto-loader` dynamic loading; Go: generated code committed, no
+  protoc needed to build). Each service vendors its protos in `contracts/`
+  (copied from here — master stays the source of truth; re-sync on change).
+  Caller identity travels as metadata (`x-user-id`, `x-permissions`,
+  `x-store-ids`, `x-roles`); deadlines default to 5s.
+- **Peer opt-in**: a service calls a peer over gRPC only when that peer's
+  `*_SERVICE_ADDR` env var is explicitly set (compose sets them all).
+  Unset = standalone mode with in-memory/stub providers, so services can be
+  run 2-3 at a time on a small PC and wired one by one.
+- **Events**: transactional outbox -> relay -> RabbitMQ topic exchange
+  `platform.events` (routing key = event type, envelope
+  `{eventId,eventType,occurredAt,version,producer,payload}`), persistent +
+  publisher confirms. No `RABBITMQ_URL` = no-op logger publisher; the
+  service still boots. Consumers: notification (user/order/payment
+  events), inventory (order cancelled -> release reservations), order
+  (payment.confirmed -> paid), shipping (order shipped -> ensure shipment).
+- **Gateway**: real gRPC resolvers with per-service stub fallback,
+  `checkoutMultiStore` returns every per-store order, store-scope verified
+  via store-service `CheckStoreAccess` when wired.
+- **Web app**: real GraphQL data everywhere; graceful "service
+  unavailable" state when the gateway is down; no placeholder data.
+
+Verified without Docker: `node master/scripts/wiring-integration-test.mjs`
+boots the 8 Node services + gateway in-memory, seeds store/product/stock/
+zone/address over gRPC, and runs a GraphQL checkout end to end (server-side
+totals, stock reservation, idempotent replay, COD initiation). Auth
+register/login/logout verified through the gateway against the real Go
+auth-service. Live Postgres/RabbitMQ paths are typechecked and unit-tested
+with fakes, not yet run against real infrastructure.
