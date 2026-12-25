@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/platform/contracts/events/notification.requested.json",
+  "title": "Notification Requested",
+  "description": "Domain event envelope. Consumers must be idempotent: dedupe on eventId.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "eventId",
+    "eventType",
+    "occurredAt",
+    "version",
+    "producer",
+    "payload"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "eventType": {
+      "const": "notification.requested"
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "version": {
+      "const": 1
+    },
+    "producer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "userId",
+        "channel",
+        "priority",
+        "templateKey",
+        "idempotencyKey"
+      ],
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "email": {
+          "type": "string",
+          "format": "email"
+        },
+        "channel": {
+          "enum": [
+            "email",
+            "in_app",
+            "push"
+          ]
+        },
+        "priority": {
+          "enum": [
+            "critical",
+            "normal"
+          ]
+        },
+        "templateKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

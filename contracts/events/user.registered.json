@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/platform/contracts/events/user.registered.json",
+  "title": "User Registered",
+  "description": "Domain event envelope. Consumers must be idempotent: dedupe on eventId.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "eventId",
+    "eventType",
+    "occurredAt",
+    "version",
+    "producer",
+    "payload"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "eventType": {
+      "const": "user.registered"
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "version": {
+      "const": 1
+    },
+    "producer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "userId",
+        "email",
+        "fullName",
+        "role"
+      ],
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "email": {
+          "type": "string",
+          "format": "email"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "enum": [
+            "customer",
+            "seller",
+            "store_staff",
+            "admin",
+            "super_admin"
+          ]
+        }
+      }
+    }
+  }
+}

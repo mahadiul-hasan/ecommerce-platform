@@ -1,0 +1,409 @@
+# =============================================================================
+# Local development stack — multi-vendor e-commerce platform (Phase 1).
+#
+# Infrastructure + Phase 1 services. Each service is built from its own
+# sibling repository (../<service>) with its own Dockerfile; this master
+# repo contains no business code.
+#
+# Usage:
+#   cp .env.example .env
+#   docker compose up -d postgres mongodb redis rabbitmq redpanda minio  # infra
+#   docker compose up -d --build                                        # all
+#
+# All credentials below are local-dev placeholders from .env. Never use
+# these values outside a developer machine.
+# =============================================================================
+
+name: platform
+
+x-common-env: &common-env
+  NODE_ENV: ${NODE_ENV:-development}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env (see .env.example)}
+  REDIS_URL: redis://redis:6379
+  RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-platform}:${RABBITMQ_DEFAULT_PASS:-local_dev_only_change_me}@rabbitmq:5672
+  KAFKA_BROKERS: redpanda:9092
+  MINIO_ENDPOINT: http://minio:9000
+  MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-platform}
+  MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-local_dev_only_change_me}
+
+# Every Phase 1 service exposes GET /health on its HEALTH_PORT and its image
+# must contain wget (or adjust the healthcheck in that service's repo).
+x-service: &service-defaults
+  restart: unless-stopped
+  networks:
+    - platform-net
+
+services:
+  # ---------------------------------------------------------------------------
+  # Infrastructure
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: platform-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-platform}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_only_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-platform}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # Creates one database per service on first start (empty volume only).
+      - ./scripts/init-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-platform} -d $${POSTGRES_DB:-platform}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - platform-net
+
+  mongodb:
+    image: mongo:7
+    container_name: platform-mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:-platform}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:-local_dev_only_change_me}
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - platform-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: platform-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - platform-net
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: platform-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-platform}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-local_dev_only_change_me}
+    ports:
+      - "5672:5672"    # AMQP
+      - "15672:15672"  # management UI
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks:
+      - platform-net
+
+  # Kafka-compatible event backbone (lighter than Kafka for local dev).
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
+    container_name: platform-redpanda
+    restart: unless-stopped
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=512M
+      - --overprovisioned
+      - --node-id=0
+      - --check=false
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+      - --rpc-addr=0.0.0.0:33145
+      - --advertise-rpc-addr=redpanda:33145
+    ports:
+      - "19092:19092"  # Kafka API from the host (containers use redpanda:9092)
+      - "9644:9644"    # admin API
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "health", "--exit-when-healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks:
+      - platform-net
+
+  minio:
+    image: minio/minio:latest
+    container_name: platform-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-platform}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-local_dev_only_change_me}
+    ports:
+      - "9000:9000"  # S3 API
+      - "9001:9001"  # console UI
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks:
+      - platform-net
+
+  # ---------------------------------------------------------------------------
+  # Phase 1 services (each built from its own sibling repository)
+  # ---------------------------------------------------------------------------
+  auth-service:
+    <<: *service-defaults
+    build:
+      context: ../ecommerce-auth-service
+      dockerfile: Dockerfile
+    container_name: platform-auth-service
+    environment:
+      <<: *common-env
+      SERVICE_NAME: auth-service
+      GRPC_PORT: "50051"
+      HEALTH_PORT: "8081"
+      DATABASE_URL: postgres://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-local_dev_only_change_me}@postgres:5432/auth_db
+      JWT_ACCESS_TTL_SECONDS: ${JWT_ACCESS_TTL_SECONDS:-900}
+      JWT_REFRESH_TTL_SECONDS: ${JWT_REFRESH_TTL_SECONDS:-2592000}
+      # Gradual login lockout (see .env.example).
+      LOGIN_MAX_FAILED_ATTEMPTS: ${LOGIN_MAX_FAILED_ATTEMPTS:-5}
+      LOGIN_LOCKOUT_BASE_SECONDS: ${LOGIN_LOCKOUT_BASE_SECONDS:-60}
+      LOGIN_LOCKOUT_MAX_SECONDS: ${LOGIN_LOCKOUT_MAX_SECONDS:-3600}
+    ports:
+      - "50051:50051"
+      - "8081:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  user-service:
+    <<: *service-defaults
+    build:
+      context: ../ecommerce-user-service
+      dockerfile: Dockerfile
+    container_name: platform-user-service
+    environment:
+      <<: *common-env
+      SERVICE_NAME: user-service
+      GRPC_PORT: "50052"
+      HEALTH_PORT: "8082"
+      DATABASE_URL: postgres://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-local_dev_only_change_me}@postgres:5432/user_db
+    ports:
+      - "50052:50052"
+      - "8082:8082"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  store-service:
+    <<: *service-defaults
+    build:
+      context: ../ecommerce-store-service
+      dockerfile: Dockerfile
+    container_name: platform-store-service
+    environment:
+      <<: *common-env
+      SERVICE_NAME: store-service
+      GRPC_PORT: "50053"
+      HEALTH_PORT: "8083"
+      DATABASE_URL: postgres://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-local_dev_only_change_me}@postgres:5432/store_db
+    ports:
+      - "50053:50053"
+      - "8083:8083"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8083/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  product-service:
+    <<: *service-defaults
+    build:
+      context: ../ecommerce-product-service
+      dockerfile: Dockerfile
+    container_name: platform-product-service
+    environment:
+      <<: *common-env
+      SERVICE_NAME: product-service
+      GRPC_PORT: "50054"
+      HEALTH_PORT: "8084"
+      DATABASE_URL: postgres://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-local_dev_only_change_me}@postgres:5432/product_db
+      MONGODB_URL: mongodb://${MONGO_INITDB_ROOT_USERNAME:-platform}:${MONGO_INITDB_ROOT_PASSWORD:-local_dev_only_change_me}@mongodb:27017/product_db?authSource=admin
+    ports:
+      - "50054:50054"
+      - "8084:8084"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8084/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  notification-service:
+    <<: *service-defaults
+    build:
+      context: ../ecommerce-notification-service
+      dockerfile: Dockerfile
+    container_name: platform-notification-service
+    environment:
+      <<: *common-env
+      SERVICE_NAME: notification-service
+      GRPC_PORT: "50055"
+      HEALTH_PORT: "8085"
+      DATABASE_URL: postgres://${POSTGRES_USER:-platform}:${POSTGRES_PASSWORD:-local_dev_only_change_me}@postgres:5432/notification_db
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-log}
+      EMAIL_FROM: ${EMAIL_FROM:-no-reply@example.com}
+    ports:
+      - "50055:50055"
+      - "8085:8085"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8085/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  api-gateway:
+    <<: *service-defaults
+    build:
+      context: ../ecommerce-api-gateway
+      dockerfile: Dockerfile
+    container_name: platform-api-gateway
+    environment:
+      <<: *common-env
+      SERVICE_NAME: api-gateway
+      PORT: "4000"
+      HEALTH_PORT: "4000"
+      # GraphQL protection: depth + cost limits and rate limiting.
+      GRAPHQL_MAX_DEPTH: ${GRAPHQL_MAX_DEPTH:-7}
+      GRAPHQL_COST_LIMIT: ${GRAPHQL_COST_LIMIT:-1000}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      RATE_LIMIT_MAX_REQUESTS: ${RATE_LIMIT_MAX_REQUESTS:-300}
+      # Payment is Cash on Delivery only for now (adapter interface).
+      PAYMENT_ADAPTER: ${PAYMENT_ADAPTER:-cod}
+      AUTH_SERVICE_ADDR: auth-service:50051
+      USER_SERVICE_ADDR: user-service:50052
+      STORE_SERVICE_ADDR: store-service:50053
+      PRODUCT_SERVICE_ADDR: product-service:50054
+      NOTIFICATION_SERVICE_ADDR: notification-service:50055
+    ports:
+      - "4000:4000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+      user-service:
+        condition: service_started
+      store-service:
+        condition: service_started
+      product-service:
+        condition: service_started
+      notification-service:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  web-app:
+    <<: *service-defaults
+    build:
+      context: ../ecommerce-web-app
+      dockerfile: Dockerfile
+    container_name: platform-web-app
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: "3000"
+      # Browser-reachable GraphQL endpoint (the gateway is the only entry point).
+      NEXT_PUBLIC_GRAPHQL_URL: http://localhost:4000/graphql
+      # Server-side rendering inside the compose network.
+      GRAPHQL_INTERNAL_URL: http://api-gateway:4000/graphql
+    ports:
+      - "3000:3000"
+    depends_on:
+      api-gateway:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+volumes:
+  postgres-data:
+  mongodb-data:
+  redis-data:
+  rabbitmq-data:
+  redpanda-data:
+  minio-data:
+
+networks:
+  platform-net:
+    driver: bridge

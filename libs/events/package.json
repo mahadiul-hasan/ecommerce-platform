@@ -1,0 +1,28 @@
+{
+  "name": "@platform/events",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RabbitMQ publish/subscribe helpers, transactional outbox, idempotency dedupe.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@platform/common": "0.1.0",
+    "@platform/contracts": "0.1.0",
+    "amqplib": "^0.10.4"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "@types/node": "^22.0.0",
+    "@types/amqplib": "^0.10.5"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "@platform/common",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Logger, AppError, env config loader, pagination helper, health handler.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "@types/node": "^22.0.0"
+  }
+}
